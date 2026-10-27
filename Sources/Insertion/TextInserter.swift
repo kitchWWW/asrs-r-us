@@ -66,7 +66,7 @@ enum TextInserter {
         await waitUntilFrontmost(target, timeout: .milliseconds(900))
         let activated = ContinuousClock.now
 
-        let method = Self.method(method, workingAroundBugsIn: target)
+        let method = await Self.method(method, workingAroundBugsIn: target)
         switch method {
         case .type:
             typeText(text)
@@ -90,33 +90,110 @@ enum TextInserter {
 
     // MARK: - Per-app workarounds
 
-    /// Chrome before 157 on macOS silently drops most pastes that arrive as
+    /// Chromium 155 and 156 on macOS silently drop most pastes that arrive as
     /// "write the pasteboard, then post Cmd-V": the page gets a paste event
-    /// carrying the right text, then Chrome's own insertion does nothing
-    /// (crbug 568453825). Measured on 156: one to three of eight such pastes
-    /// landed, whether sent as Cmd-V, Cmd-V with real Command key events, or
-    /// Edit > Paste pressed through Accessibility. Typing never starts a paste,
-    /// so it never trips the bug -- eight of eight.
+    /// carrying the right text, then Chromium's own insertion does nothing
+    /// (crbug 568453825, fixed in 157). Measured in Chrome 156: one to three of
+    /// eight such pastes landed, whether sent as Cmd-V, Cmd-V with real Command
+    /// key events, or Edit > Paste pressed through Accessibility. Typing never
+    /// starts a paste, so it never trips the bug -- eight of eight.
     ///
-    /// Older Chrome than 155 was not affected, but typing is harmless there and
-    /// a version floor would be one more number to get wrong.
-    private static let firstFixedChromeMajor = 157
+    /// The bug lives in Chromium, so it reaches every browser built on it and
+    /// every Electron app bundling an affected release, not just Chrome.
+    private static let affectedChromiumMajors = 155..<157
 
     private static func method(
         _ preferred: Method,
         workingAroundBugsIn target: NSRunningApplication
-    ) -> Method {
+    ) async -> Method {
         guard preferred == .paste,
-              let bundleID = target.bundleIdentifier,
-              bundleID.hasPrefix("com.google.Chrome"),
-              let url = target.bundleURL,
-              let version = Bundle(url: url)?
-                .infoDictionary?["CFBundleShortVersionString"] as? String,
-              let major = Int(version.prefix { $0 != "." }),
-              major < firstFixedChromeMajor
+              let major = await chromiumMajor(of: target),
+              affectedChromiumMajors.contains(major)
         else { return preferred }
-        log.info("Chrome \(version, privacy: .public) drops synthetic pastes; typing instead")
+        log.info("""
+            \(target.bundleIdentifier ?? "unknown", privacy: .public) runs Chromium \
+            \(major, privacy: .public), which drops synthetic pastes; typing instead
+            """)
         return .type
+    }
+
+    /// Starts working out which Chromium the target app runs, if any, so the
+    /// answer is ready by the time Use is pressed. Only an Electron app costs
+    /// anything to inspect; see `electronChromiumMajor`.
+    static func prepare(for target: NSRunningApplication?) {
+        guard let url = target?.bundleURL else { return }
+        _ = electronScan(url)
+    }
+
+    private static func chromiumMajor(of app: NSRunningApplication) async -> Int? {
+        guard let url = app.bundleURL else { return nil }
+        if let scan = electronScan(url) { return await scan.value }
+        return browserChromiumMajor(url)
+    }
+
+    /// Chromium browsers -- Chrome, Brave, Edge, Vivaldi and the rest -- ship
+    /// their engine as `<Name> Framework.framework`, versioned by a four-part
+    /// Chromium version rather than the usual `A`. `Versions/Current` names the
+    /// installed one; the folder can also hold the release it replaced.
+    private static func browserChromiumMajor(_ app: URL) -> Int? {
+        let frameworks = app.appending(path: "Contents/Frameworks")
+        let fm = FileManager.default
+        for name in (try? fm.contentsOfDirectory(atPath: frameworks.path)) ?? []
+        where name.hasSuffix(".framework") {
+            let current = frameworks.appending(path: "\(name)/Versions/Current").path
+            guard let version = try? fm.destinationOfSymbolicLink(atPath: current) else { continue }
+            let parts = version.split(separator: ".")
+            if parts.count == 4, parts.allSatisfy({ Int($0) != nil }) { return Int(parts[0]) }
+        }
+        return nil
+    }
+
+    private static var electronScans: [String: Task<Int?, Never>] = [:]
+
+    /// Electron versions its framework by Electron's own number, so the
+    /// Chromium inside has to be read out of the binary: it carries the user
+    /// agent's `Chrome/<version>`. That means mapping a couple of hundred
+    /// megabytes, so it runs once per installed build, off the main actor.
+    private static func electronScan(_ app: URL) -> Task<Int?, Never>? {
+        let binary = app
+            .appending(path: "Contents/Frameworks/Electron Framework.framework/Electron Framework")
+            .resolvingSymlinksInPath()
+        guard let modified = (try? FileManager.default
+            .attributesOfItem(atPath: binary.path))?[.modificationDate] as? Date
+        else { return nil }
+        // Keyed by modification date so an app update is scanned afresh.
+        let key = "\(binary.path)@\(modified.timeIntervalSinceReferenceDate)"
+        if let scan = electronScans[key] { return scan }
+        let scan = Task.detached(priority: .utility) { electronChromiumMajor(binary) }
+        electronScans[key] = scan
+        return scan
+    }
+
+    nonisolated private static func electronChromiumMajor(_ binary: URL) -> Int? {
+        guard let data = try? Data(contentsOf: binary, options: .alwaysMapped) else { return nil }
+        let marker = Array("Chrome/".utf8)
+        return data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Int? in
+            guard let base = raw.baseAddress else { return nil }
+            let bytes = raw.bindMemory(to: UInt8.self)
+            var offset = 0
+            while offset < raw.count {
+                guard let hit = memmem(base + offset, raw.count - offset, marker, marker.count)
+                else { return nil }
+                var i: Int = base.distance(to: UnsafeRawPointer(hit)) + marker.count
+                var major = 0
+                var digits = 0
+                while i < bytes.count, digits < 4, bytes[i] >= 48, bytes[i] <= 57 {
+                    major = major * 10 + Int(bytes[i] - 48)
+                    i += 1
+                    digits += 1
+                }
+                // Skip format strings like "Chrome/%s"; the real one reads
+                // "Chrome/150.0.7871.47".
+                if digits > 0, i < bytes.count, bytes[i] == UInt8(ascii: ".") { return major }
+                offset = i
+            }
+            return nil
+        }
     }
 
     // MARK: - Paste strategy

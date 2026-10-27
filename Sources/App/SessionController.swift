@@ -29,7 +29,9 @@ final class SessionController: ObservableObject {
     }
 
     /// The app that was frontmost when the panel opened -- the paste target.
-    @Published private(set) var targetApp: NSRunningApplication?
+    @Published private(set) var targetApp: NSRunningApplication? {
+        didSet { TextInserter.prepare(for: targetApp) }
+    }
     @Published private(set) var lastError: String?
     @Published private(set) var didInsert = false
     /// True while text is being delivered to the target app. Published rather
