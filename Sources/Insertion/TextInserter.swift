@@ -66,6 +66,7 @@ enum TextInserter {
         await waitUntilFrontmost(target, timeout: .milliseconds(900))
         let activated = ContinuousClock.now
 
+        let method = Self.method(method, workingAroundBugsIn: target)
         switch method {
         case .type:
             typeText(text)
@@ -85,6 +86,37 @@ enum TextInserter {
             activate \(ms(activated - started), privacy: .public)ms, \
             deliver \(ms(ContinuousClock.now - activated), privacy: .public)ms
             """)
+    }
+
+    // MARK: - Per-app workarounds
+
+    /// Chrome before 157 on macOS silently drops most pastes that arrive as
+    /// "write the pasteboard, then post Cmd-V": the page gets a paste event
+    /// carrying the right text, then Chrome's own insertion does nothing
+    /// (crbug 568453825). Measured on 156: one to three of eight such pastes
+    /// landed, whether sent as Cmd-V, Cmd-V with real Command key events, or
+    /// Edit > Paste pressed through Accessibility. Typing never starts a paste,
+    /// so it never trips the bug -- eight of eight.
+    ///
+    /// Older Chrome than 155 was not affected, but typing is harmless there and
+    /// a version floor would be one more number to get wrong.
+    private static let firstFixedChromeMajor = 157
+
+    private static func method(
+        _ preferred: Method,
+        workingAroundBugsIn target: NSRunningApplication
+    ) -> Method {
+        guard preferred == .paste,
+              let bundleID = target.bundleIdentifier,
+              bundleID.hasPrefix("com.google.Chrome"),
+              let url = target.bundleURL,
+              let version = Bundle(url: url)?
+                .infoDictionary?["CFBundleShortVersionString"] as? String,
+              let major = Int(version.prefix { $0 != "." }),
+              major < firstFixedChromeMajor
+        else { return preferred }
+        log.info("Chrome \(version, privacy: .public) drops synthetic pastes; typing instead")
+        return .type
     }
 
     // MARK: - Paste strategy
