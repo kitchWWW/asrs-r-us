@@ -342,7 +342,7 @@ final class AppSettings: ObservableObject {
             Key.audioRetentionDays: 0,
             Key.audioMaxMegabytes: 5120,
             Key.audioEvictionPolicy: AudioEvictionPolicy.timeDiverse.rawValue,
-            Key.recognizerServerPort: 8765,
+            Key.recognizerServerPort: 47613,
             // Sonnet 5 rather than Haiku 4.5, measured when the preamble was ~1,750
             // tokens: that is under Haiku's 4,096-token caching minimum, so Haiku
             // ran uncached, and a cached Sonnet 5 cost about 40% less per month

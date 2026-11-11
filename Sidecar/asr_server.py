@@ -26,7 +26,7 @@ supervising Swift side can tell "still loading a 1.8 GB model" from "wedged"
 using the same health-poll it already uses for llama-server.
 
 Run:
-    asr_server.py --port 8765 --engine sherpa=<dir>
+    asr_server.py --port 47613 --engine sherpa=<dir>
 """
 
 import argparse
@@ -181,7 +181,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--engine", action="append", required=True, metavar="NAME=DIR",
                     help="repeatable, e.g. --engine sherpa=/path")
-    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--port", type=int, default=47613)
     args = ap.parse_args()
 
     models = {}
