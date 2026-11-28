@@ -87,7 +87,7 @@ def user_turn(transcript):
 
 # --- engines ------------------------------------------------------------------
 
-def run_local(system, text, port=47613):
+def run_local(system, text, port=47614):
     body = {
         "messages": [{"role": "system", "content": system},
                      {"role": "user", "content": user_turn(text)}],
