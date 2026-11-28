@@ -332,7 +332,7 @@ final class AppSettings: ObservableObject {
             Key.localModelRepo: "bartowski/Qwen2.5-7B-Instruct-GGUF:Q4_K_M",
             // Deliberately obscure: 8080 is a common dev-server port, and
             // squatting on it breaks whatever else wants it.
-            Key.localPort: 47613,
+            Key.localPort: 47614,
             Key.llamaServerPath: "",
             Key.inputDeviceUID: "",
             Key.dictionary: "",
