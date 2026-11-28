@@ -2,9 +2,12 @@
 
 A macOS menu-bar app for voice dictation with live LLM cleanup.
 
-Press **F7** anywhere. A small window appears with two boxes: your raw speech
-on top, a cleaned-up version below. Edit the bottom box if you want, then hit
-**Use** and the text is pasted wherever your cursor was.
+1. Press **F7** anywhere. A small window appears with two boxes: your raw speech
+on top, a cleaned-up version below. 
+
+2. Edit the bottom box by hand (if you want) or hit **->** to have AI rewrite it 
+
+3. then hit **Use** and the text is pasted wherever your cursor was.
 
 ![The dictation panel](docs/screenshots/panel.png)
 
