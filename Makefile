@@ -5,8 +5,14 @@ PROJECT := ASRs-R-US.xcodeproj
 SCHEME  := ASRs-R-US
 CONFIG  ?= Debug
 
+# Sign with your own Apple team instead of the one in project.yml:
+#   make run TEAM=ABCDE12345
+ifdef TEAM
+SIGN := DEVELOPMENT_TEAM=$(TEAM) -allowProvisioningUpdates
+endif
+
 APP_PATH = $(shell xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration $(CONFIG) \
-	-showBuildSettings 2>/dev/null | awk -F' = ' '/ BUILT_PRODUCTS_DIR/{d=$$2} / FULL_PRODUCT_NAME/{n=$$2} END{print d"/"n}')
+	$(SIGN) -showBuildSettings 2>/dev/null | awk -F' = ' '/ BUILT_PRODUCTS_DIR/{d=$$2} / FULL_PRODUCT_NAME/{n=$$2} END{print d"/"n}')
 
 .PHONY: project build run stop clean path asr-setup
 
@@ -17,7 +23,7 @@ project:
 ## Build the app
 build: project
 	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration $(CONFIG) \
-		-destination 'platform=macOS' build
+		-destination 'platform=macOS' $(SIGN) build
 
 ## Build, then relaunch (kills any running copy first)
 run: build stop
