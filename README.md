@@ -14,65 +14,142 @@ so what lands is what you meant — punctuated, correctly capitalised, filler
 removed — without turning into a summary of what you said. The prompt is built
 around one hard rule: **keep everything the speaker actually said.**
 
-## Requirements
+## Quick start
 
-- **macOS 26+** — uses the `SpeechAnalyzer` / `SpeechTranscriber` API
-- **Xcode 26+** to build
-- [XcodeGen](https://github.com/yonaskolb/XcodeGen) — `brew install xcodegen`
-- [uv](https://docs.astral.sh/uv/) — `brew install uv`, for the recogniser
-  sidecar
-
-Then whichever rewrite engine you want (see [Engines](#engines)); the default
-is the local model, which needs `brew install llama.cpp` and nothing else.
-
-## Install
-
-There is no signed release build yet, so install from source:
+**You need:** macOS 26+ on Apple Silicon, Xcode 26+, and
+[Homebrew](https://brew.sh).
 
 ```sh
+# 1. Tools
+brew install xcodegen uv llama.cpp
+
+# 2. Source
 git clone https://github.com/kitchWWW/asrs-r-us.git
 cd asrs-r-us
-make asr-setup    # recogniser environment + model, ~460 MB, once
-make run          # regenerate project, build, launch
+
+# 3. Speech recogniser: Python env + ~460 MB model, once
+make asr-setup
+
+# 4. Build and launch, signed with your own Apple team (see below)
+make run TEAM=<your team ID>
 ```
 
-Other targets:
+**Finding your team ID.** Any Apple ID works, free ones included. Add it in
+Xcode → Settings → Accounts, select it, and click **Manage Certificates → + →
+Apple Development**. Then run this command and use the `OU=` value it prints:
 
 ```sh
-make build        # build only
-make project      # regenerate the .xcodeproj from project.yml
-make path         # print the built .app path
-make stop         # quit a running copy
-make asr-setup    # install/refresh the recogniser sidecar and its model
+security find-certificate -c "Apple Development" -p | openssl x509 -noout -subject
 ```
 
-The Xcode project is **generated** from `project.yml` by XcodeGen. Edit
-`project.yml`, not `ASRs-R-US.xcodeproj` — the latter is gitignored and
-regenerated on every build. To work in the IDE:
-`make project && open ASRs-R-US.xcodeproj`.
+**First launch.** A microphone icon appears in the menu bar. Then:
 
-`make run` leaves the app in your build directory rather than `/Applications`.
-To install it properly, copy it out and let it launch at login:
+1. Grant **Accessibility** when prompted (System Settings → Privacy & Security
+   → Accessibility). This is required to catch F7 and to paste into other apps.
+   If you rebuild with a different signing identity, toggle the app off and back
+   on in that list.
+2. Press **F7**, then grant **Microphone** and **Speech Recognition**.
+3. Speak, then press **F7** again to stop. Press **⌘↩** to paste the bottom box
+   at your cursor, or **esc** to cancel.
+
+The default rewrite engine is a local model (Qwen2.5-7B through llama.cpp). It
+needs no account, and the first dictation waits while it downloads (~4.7 GB).
+To use Claude instead, see [Connect Claude](#connect-claude).
+
+Other `make` targets: `build`, `stop`, `path` (prints the built `.app`),
+`project` (regenerates the Xcode project). To keep the app around, copy it into
+place with `cp -R "$(make path TEAM=<id>)" /Applications/`.
+
+> The `.xcodeproj` is generated from `project.yml` by XcodeGen and is
+> gitignored. Edit `project.yml`, then `make project && open ASRs-R-US.xcodeproj`
+> to work in Xcode.
+
+## Connect Claude
+
+Open the menu-bar icon → **Settings → General → Rewrite engine**. You can
+switch engines at any time, including mid-dictation from the pill at the bottom
+of the panel.
+
+| Engine | Best for | What it needs |
+|---|---|---|
+| Local model (llama.cpp) *(default)* | Free, private, offline | `brew install llama.cpp` |
+| **Claude on Amazon Bedrock** | Best quality, billed to AWS | An AWS account (below) |
+| **Anthropic API** | Best quality, simplest setup | An Anthropic API key (below) |
+| Apple Intelligence | Zero setup | Apple Intelligence enabled on supported hardware |
+
+### Option A: Anthropic API (simplest)
+
+1. Create a key at [console.anthropic.com](https://console.anthropic.com/settings/keys)
+   and add credits to the account.
+2. Settings → General → Engine: **Anthropic API**.
+3. Paste the key into **API key**. The app makes a test call immediately. A
+   green check means it works, and a red row shows the API's actual error.
+4. Pick a model. **Haiku 4.5** is the fastest, and **Sonnet 5** is the most
+   accurate.
+
+The key is stored in your login keychain. If the field is empty, the app falls
+back to `$ANTHROPIC_API_KEY`.
+
+### Option B: Claude on Amazon Bedrock
+
+**1. Enable the models.** In the [Bedrock console](https://console.aws.amazon.com/bedrock/)
+for **us-east-1**, open **Model access**. Submit Anthropic's one-time use-case
+form if prompted, and make sure **Claude Sonnet 5** and **Claude Haiku 4.5** are
+available.
+
+**2. Create credentials.** There are two ways to authenticate, and the first is
+recommended.
+
+**Scoped access key (recommended).** This is a dedicated IAM user that can only
+call Bedrock. Its key never expires, so there is nothing to log in to each day.
+Run this as an AWS admin:
 
 ```sh
-cp -R "$(make path)" /Applications/
+aws iam create-user --user-name asrs-r-us-bedrock
+aws iam put-user-policy --user-name asrs-r-us-bedrock --policy-name bedrock-invoke \
+  --policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow",
+  "Action":["bedrock:InvokeModel","bedrock:InvokeModelWithResponseStream"],"Resource":"*"}]}'
+aws iam create-access-key --user-name asrs-r-us-bedrock
 ```
 
-### First-run setup
+Then in Settings → General:
 
-1. **Accessibility** — prompted on first launch. Required for two things:
-   capturing F7 before macOS routes it to media controls, and pasting into
-   other apps. Nothing works without it.
-2. **Microphone** and **Speech Recognition** — prompted the first time you
-   dictate.
-3. **The recogniser** — `make asr-setup`, once. Nothing to choose afterwards.
-4. **A rewrite engine** — menu bar icon → Settings → General. The default is
-   the local model, which works offline with no account; see below for what
-   each one needs.
+- Engine: **Claude on Amazon Bedrock**
+- Authentication: **Access key**
+- Paste the `AccessKeyId` and `SecretAccessKey` from the last command. Both are
+  stored in your keychain, never in preferences.
 
-The first dictation may pause while Apple downloads its on-device speech model
-for your language. After that recognition is fully offline — only the rewrite
-step can touch the network, and with the local engine it doesn't.
+**AWS CLI profile.** This reuses whatever the AWS CLI is already logged in as:
+static keys, SSO, or an assumed role. Install the CLI with
+`brew install awscli` and log in, for example with
+`aws configure sso --profile bedrock`. Then in Settings:
+
+- Authentication: **AWS CLI profile**
+- AWS profile: the profile name (the default is `personal`, so change it)
+
+The app runs `aws configure export-credentials --profile <name>` to obtain
+credentials. SSO sessions expire, and when that happens the app tells you which
+`aws login` command to run.
+
+**3. Pick a model and region.** The defaults are **Claude Sonnet 5** in
+`us-east-1`. **Haiku 4.5** is faster but less accurate. Any Bedrock
+inference-profile ID can go in **Model ID**, and the `us.` prefix is required.
+
+**Cost.** The prompt's ~5,600-token preamble is cached for an hour, so repeated
+rewrites cost little. A rewrite fires at most once every 1.5 s while you speak
+(Settings → Rewrite timing). Switch the panel's **Rewrite** menu from Auto to Off to
+rewrite only on demand.
+
+### Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `make run` fails with a signing or team error | Pass `TEAM=<your team ID>`. See [Quick start](#quick-start). |
+| F7 does nothing | Grant Accessibility, or toggle the app off and back on there after a rebuild. On some keyboards, F7 sends a media key. Rebind the hotkey in Settings → General. |
+| "The recogniser exited unexpectedly" | Run `make asr-setup` again. Check that nothing else listens on port 47613: `lsof -nP -iTCP:47613 -sTCP:LISTEN`. |
+| "has not been granted access to …" (Bedrock) | Enable the model in the Bedrock console's **Model access** page for your region. |
+| "AWS session … has expired" | Run the `aws login` command it shows, or switch to a scoped access key. |
+| "The AWS CLI was not found" | Install it with `brew install awscli`, or use an access key, which doesn't need the CLI. |
 
 ## How it hears you
 
@@ -106,31 +183,6 @@ the punctuation words that were actually said — Apple silently converts about 
 third of them, which is the whole reason for the change. The harness is in
 `Evals/verbatim/`.
 
-First run needs `make asr-setup`, which builds a small Python environment and
-downloads the model (~460 MB).
-
-## Engines
-
-The rewrite backend is switchable at any time, including mid-session from the
-pill at the bottom of the panel.
-
-| Engine | Setup | Notes |
-|---|---|---|
-| **Local (llama.cpp)** *(default)* | `brew install llama.cpp` | Qwen2.5-7B by default. Free, private, no network. The app spawns and supervises `llama-server` itself. |
-| **Claude on Bedrock** | AWS CLI authenticated for a named profile | Sonnet 5 by default, or Haiku 4.5 (faster, less accurate) — both are in the panel's engine menu. Best quality on Sonnet; the ~5,600-token preamble is cached for an hour, so it is also cheap. |
-| **Apple Intelligence** | Enable Apple Intelligence in System Settings | On-device, zero install, no API key. Requires supported hardware. |
-| **Anthropic API** | An API key, pasted into Settings | Goes into your login keychain; `$ANTHROPIC_API_KEY` is a fallback. |
-
-Bedrock credentials are resolved by shelling out to
-`aws configure export-credentials --profile <name>`, so **every** way you might
-be authenticated works — static keys, SSO, assumed roles — without the app
-reimplementing the credential chain. When a session expires the app says so and
-tells you which `aws login` to run.
-
-The Anthropic API key is verified with a real hello-world call the moment you
-paste it: a green check confirms it works, and a red row shows the actual API
-error otherwise (bad key, no credits, unknown model).
-
 ## Keys
 
 | Key | Action |
@@ -139,7 +191,7 @@ error otherwise (bad key, no credits, unknown model).
 | `⌘↩` | Use — paste the bottom box at the cursor |
 | `esc` | Close and go back to what you were doing |
 
-The hotkey is rebindable in Settings → General.
+The hotkey can be rebound in Settings → General.
 
 ## Settings
 
@@ -157,6 +209,7 @@ log, and permission status.
 | Insertion method | Paste | `Paste` (fast, universal) or `Type` (synthesises keystrokes, never touches the clipboard). |
 | Restore clipboard | on | Puts your previous clipboard back ~0.7 s after pasting. |
 | Session log | on | Appends every session to a local JSONL file. Nothing is uploaded. |
+| Keep a local audio transcript | on | Saves each dictation's audio under `~/Library/Application Support/ASRs-R-US/audio/`, capped at 5 GB. Nothing is uploaded. Turn it off if you don't want recordings kept. |
 
 ### Profiles
 
@@ -368,3 +421,7 @@ Sources/
   Support/     AppSettings, Profile, StatsStore, SessionLog, DictationHistory,
                TechVocabulary, Keychain
 ```
+
+## License
+
+[MIT](LICENSE)
